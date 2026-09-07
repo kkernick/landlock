@@ -1,0 +1,45 @@
+[package]
+name = "landlock"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+log = { version = "0.4.34", default-features = false }
+nix = { version = "0.31.3", default-features = false }
+serde = { version = "1.0.229", default-features = false, features = ["derive"], optional = true }
+thiserror = { version = "2.0.20", default-features = false }
+
+[workspace.lints.rust]
+unused_crate_dependencies = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+[workspace.lints.clippy]
+absolute_paths = "warn"
+arithmetic_side_effects = "warn"
+clone_on_ref_ptr = "warn"
+missing_docs_in_private_items = "warn"
+mutex_atomic = "warn"
+mutex_integer = "warn"
+str_to_string = "warn"
+unreachable = "warn"
+use_debug = "warn"
+unused_results = "warn"
+unwrap_used = "warn"
+panic = "warn"
+infinite_loop = "warn"
+correctess = "warn"
+nursery = "warn"
+pedantic = "warn"
+suspicious = "warn"
+complexity = "warn"
+perf = "warn"
+implicit_hasher = {level = "allow", priority = 1}
+needless_continue = {level = "allow", priority = 1}
+
+[lints]
+workspace = true
+
+[features]
+serde = ["dep:serde"]

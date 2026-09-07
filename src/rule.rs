@@ -1,0 +1,209 @@
+//! Define rules for paths and ports
+use crate::{
+    Error,
+    raw::{
+        landlock_net_port_attr, landlock_path_beneath_attr, landlock_rule_type,
+        landlock_ruleset_attr,
+    },
+    ruleset::{Filesystem, Network, SUPPORTED_FS, SUPPORTED_NET},
+};
+use log::error;
+use nix::libc::O_PATH;
+use std::{
+    ffi::c_void,
+    fs::{self, OpenOptions},
+    io::ErrorKind,
+    os::{
+        fd::{AsRawFd, OwnedFd},
+        unix::fs::OpenOptionsExt,
+    },
+    path, ptr,
+};
+
+/// A trait for implementing Path and Networking rules.
+pub trait Rule {
+    /// Get the raw pointer to the attribute
+    fn raw(&self) -> *const c_void;
+
+    /// Get the type.
+    fn rule_type(&self) -> landlock_rule_type;
+
+    fn update(&self, attr: &mut landlock_ruleset_attr);
+}
+
+/// A path rule defines a policy for a directory, and all items within it.
+pub struct Path {
+    /// The internal attribute.
+    pub(crate) attr: landlock_path_beneath_attr,
+
+    /// The FD, so that it remains alive until consumed by the Ruleset.
+    _parent: OwnedFd,
+}
+impl Path {
+    /// Create a new rule for the provided path
+    ///
+    /// ## Errors
+    ///
+    /// If the path could not be opened.
+    pub fn new(path: impl Into<path::PathBuf>) -> Result<Self, Error> {
+        let path = path.into();
+        let fd = match OpenOptions::new()
+            .read(true)
+            .custom_flags(O_PATH)
+            .open(&path)
+        {
+            Ok(fd) => fd,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                let path = if path.is_dir() {
+                    fs::create_dir_all(&path)?;
+                    &path
+                } else if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent)?;
+                    parent
+                } else {
+                    error!("Could not create {}!", path.display());
+                    return Err(e.into());
+                };
+                OpenOptions::new()
+                    .read(true)
+                    .custom_flags(O_PATH)
+                    .open(path)?
+            }
+            Err(e) => {
+                error!("Could not open {}: {e}", path.display());
+                return Err(e.into());
+            }
+        };
+        let parent = OwnedFd::from(fd);
+        let attr = landlock_path_beneath_attr {
+            allowed_access: 0,
+            parent_fd: parent.as_raw_fd(),
+        };
+        Ok(Self {
+            attr,
+            _parent: parent,
+        })
+    }
+
+    /// Create a new Path Rule with an existing set of attributes.
+    ///
+    /// ## Errors
+    ///
+    /// If the rule could not be created, or any of the attributes are not supported.
+    pub fn new_with(
+        path: impl Into<path::PathBuf>,
+        allowed: impl IntoIterator<Item = Filesystem>,
+    ) -> Result<Self, Error> {
+        let mut rule = Self::new(path)?;
+        rule.batch(allowed)?;
+        Ok(rule)
+    }
+
+    /// Allow a filesystem rule for the path.
+    ///
+    /// ## Errors
+    ///
+    /// If the attribute is unsupported.
+    pub fn allow(&mut self, attr: Filesystem) -> Result<(), Error> {
+        let raw = attr.raw();
+        if (*SUPPORTED_FS & raw) == 0 {
+            Err(Error::Unsupported)
+        } else {
+            self.attr.allowed_access |= raw;
+            Ok(())
+        }
+    }
+
+    /// Batch rules for the path.
+    ///
+    /// ## Errors
+    ///
+    /// If the attribute is unsupported.
+    pub fn batch(&mut self, attrs: impl IntoIterator<Item = Filesystem>) -> Result<(), Error> {
+        for attr in attrs {
+            self.allow(attr)?;
+        }
+        Ok(())
+    }
+}
+impl Rule for Path {
+    fn raw(&self) -> *const c_void {
+        ptr::from_ref(&self.attr).cast()
+    }
+
+    fn rule_type(&self) -> landlock_rule_type {
+        landlock_rule_type::LANDLOCK_RULE_PATH_BENEATH
+    }
+
+    fn update(&self, attr: &mut landlock_ruleset_attr) {
+        attr.handled_access_fs |= self.attr.allowed_access;
+    }
+}
+
+/// A rule for Networking
+pub struct Net {
+    /// The internal attribute
+    pub(crate) attr: landlock_net_port_attr,
+}
+impl Net {
+    /// Create a new rule for the port.
+    #[must_use]
+    pub const fn new(port: u64) -> Self {
+        let attr = landlock_net_port_attr {
+            allowed_access: 0,
+            port,
+        };
+        Self { attr }
+    }
+
+    /// Create a new Path Rule with an existing set of attributes.
+    ///
+    /// ## Errors
+    ///
+    /// If any of the attributes are not supported.
+    pub fn new_with(port: u64, allowed: impl IntoIterator<Item = Network>) -> Result<Self, Error> {
+        let mut rule = Self::new(port);
+        rule.batch(allowed)?;
+        Ok(rule)
+    }
+
+    /// Allow a networking attribute for the port
+    ///
+    /// ## Errors
+    ///
+    /// If the attribute is unsupported.
+    pub fn allow(&mut self, attr: Network) -> Result<(), Error> {
+        let raw = attr.raw();
+        if (*SUPPORTED_NET & raw) == 0 {
+            Err(Error::Unsupported)
+        } else {
+            self.attr.allowed_access |= raw;
+            Ok(())
+        }
+    }
+
+    /// Batch rules for the port.
+    ///
+    /// ## Errors
+    ///
+    /// If the attribute is unsupported.
+    pub fn batch(&mut self, attrs: impl IntoIterator<Item = Network>) -> Result<(), Error> {
+        for attr in attrs {
+            self.allow(attr)?;
+        }
+        Ok(())
+    }
+}
+impl Rule for Net {
+    fn raw(&self) -> *const c_void {
+        ptr::from_ref(&self.attr).cast()
+    }
+
+    fn rule_type(&self) -> landlock_rule_type {
+        landlock_rule_type::LANDLOCK_RULE_NET_PORT
+    }
+
+    fn update(&self, attr: &mut landlock_ruleset_attr) {
+        attr.handled_access_net |= self.attr.allowed_access;
+    }
+}
