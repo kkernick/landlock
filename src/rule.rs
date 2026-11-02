@@ -7,12 +7,11 @@ use crate::{
     },
     ruleset::{Filesystem, Network, SUPPORTED_FS, SUPPORTED_NET},
 };
-use log::error;
 use nix::libc::O_PATH;
 use std::{
     ffi::c_void,
     fs::{self, OpenOptions},
-    io::ErrorKind,
+    io,
     os::{
         fd::{AsRawFd, OwnedFd},
         unix::fs::OpenOptionsExt,
@@ -40,48 +39,39 @@ pub struct Path {
     _parent: OwnedFd,
 }
 impl Path {
-    /// Create a new rule for the provided path
+    /// Create a new rule for the provided path. If the path does not exist,
+    /// it is assumed to be a directory and created.
     ///
     /// ## Errors
     ///
     /// If the path could not be opened.
     pub fn new(path: impl Into<path::PathBuf>) -> Result<Self, Error> {
         let path = path.into();
-        let fd = match OpenOptions::new()
+        let dir = if !path.exists() {
+            fs::create_dir_all(&path)?;
+            &path
+        } else if path.is_file() {
+            if let Some(parent) = path.parent() {
+                parent
+            } else {
+                return Err(Error::Io(io::ErrorKind::InvalidInput.into()));
+            }
+        } else {
+            &path
+        };
+
+        let fd = OpenOptions::new()
             .read(true)
             .custom_flags(O_PATH)
-            .open(&path)
-        {
-            Ok(fd) => fd,
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                let path = if path.is_dir() {
-                    fs::create_dir_all(&path)?;
-                    &path
-                } else if let Some(parent) = path.parent() {
-                    fs::create_dir_all(parent)?;
-                    parent
-                } else {
-                    error!("Could not create {}!", path.display());
-                    return Err(e.into());
-                };
-                OpenOptions::new()
-                    .read(true)
-                    .custom_flags(O_PATH)
-                    .open(path)?
-            }
-            Err(e) => {
-                error!("Could not open {}: {e}", path.display());
-                return Err(e.into());
-            }
-        };
-        let parent = OwnedFd::from(fd);
+            .open(dir)?;
+        let directory = OwnedFd::from(fd);
         let attr = landlock_path_beneath_attr {
             allowed_access: 0,
-            parent_fd: parent.as_raw_fd(),
+            parent_fd: directory.as_raw_fd(),
         };
         Ok(Self {
             attr,
-            _parent: parent,
+            _parent: directory,
         })
     }
 
