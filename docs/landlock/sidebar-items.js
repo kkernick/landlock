@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["Error"],"fn":["abi"],"mod":["raw","rule","ruleset"]};
