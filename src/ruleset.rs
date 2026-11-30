@@ -136,6 +136,12 @@ impl Filesystem {
             Self::Unix => LANDLOCK_ACCESS_FS_RESOLVE_UNIX,
         }
     }
+
+    /// Check if a given property is supported on this kernel
+    #[must_use]
+    pub fn supported(self) -> bool {
+        (*SUPPORTED_FS & self.raw()) != 0
+    }
 }
 
 /// Network Operations
@@ -157,6 +163,12 @@ impl Network {
             Self::SendUDP => LANDLOCK_ACCESS_NET_CONNECT_SEND_UDP,
         }
     }
+
+    /// Check if a given property is supported on this kernel
+    #[must_use]
+    pub fn supported(self) -> bool {
+        (*SUPPORTED_NET & self.raw()) != 0
+    }
 }
 
 /// Scoping Operations
@@ -173,6 +185,12 @@ impl Scope {
             Self::NoSockets => LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET,
             Self::NoSignals => LANDLOCK_SCOPE_SIGNAL,
         }
+    }
+
+    /// Check if a given property is supported on this kernel
+    #[must_use]
+    pub fn supported(self) -> bool {
+        (*SUPPORTED_SCOPE & self.raw()) != 0
     }
 }
 
@@ -201,6 +219,12 @@ impl Flag {
             Self::LogSubdomainsOff => LANDLOCK_RESTRICT_SELF_LOG_SUBDOMAINS_OFF,
             Self::TSync => LANDLOCK_RESTRICT_SELF_TSYNC,
         }
+    }
+
+    /// Check if a given property is supported on this kernel
+    #[must_use]
+    pub fn supported(self) -> bool {
+        (*SUPPORTED_FLAGS & self.raw()) != 0
     }
 }
 
