@@ -1,0 +1,40 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Add a new rule to a ruleset"><title>sys_landlock_add_rule in landlock::raw - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-1e18a8e7.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="landlock" data-themes="" data-resource-suffix="" data-rustdoc-version="1.102.0-nightly (2c3183f9c 2026-12-15)" data-channel="nightly" data-search-js="search-085293d4.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-9b351432.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="sidebar-items.js"></script><script defer src="../../static.files/main-419f3a3f.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-101b5a15.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc fn"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">sys_landlock_add_rule</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../landlock/index.html">landlock</a><span class="version">0.1.0</span></h2></div><div class="sidebar-elems"><div id="rustdoc-modnav"><h2><a href="index.html">In landlock::<wbr>raw</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">landlock</a>::<wbr><a href="index.html">raw</a></div><h1>Function <span class="fn">sys_<wbr>landlock_<wbr>add_<wbr>rule</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/landlock/raw.rs.html#351-366">Source</a> </span></div><pre class="rust item-decl"><code>pub unsafe fn sys_landlock_add_rule(
+    ruleset_fd: <a class="type" href="https://doc.rust-lang.org/nightly/core/ffi/primitives/type.c_int.html" title="type core::ffi::primitives::c_int">c_int</a>,
+    rule_type: <a class="enum" href="enum.landlock_rule_type.html" title="enum landlock::raw::landlock_rule_type">landlock_rule_type</a>,
+    rule_attr: <a class="primitive" href="https://doc.rust-lang.org/nightly/std/primitive.pointer.html">*const </a><a class="enum" href="https://doc.rust-lang.org/nightly/core/ffi/enum.c_void.html" title="enum core::ffi::c_void">c_void</a>,
+    flags: <a class="primitive" href="https://doc.rust-lang.org/nightly/std/primitive.u32.html">u32</a>,
+) -&gt; <a class="type" href="https://doc.rust-lang.org/nightly/core/ffi/primitives/type.c_long.html" title="type core::ffi::primitives::c_long">c_long</a></code></pre><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Add a new rule to a ruleset</p>
+<p>Parameters</p>
+<p>const int ruleset_fd
+File descriptor tied to the ruleset that should be extended with the new rule.</p>
+<p>const enum landlock_rule_type rule_type
+Identify the structure type pointed to by rule_attr: LANDLOCK_RULE_PATH_BENEATH or LANDLOCK_RULE_NET_PORT.</p>
+<p>const void __user *const rule_attr
+Pointer to a rule (matching the rule_type).</p>
+<p>const __u32 flags
+Must be 0 or LANDLOCK_ADD_RULE_QUIET.</p>
+<p>Description</p>
+<p>This system call enables to define a new rule and add it to an existing ruleset.</p>
+<p>EOPNOTSUPP: Landlock is supported by the kernel but disabled at boot time;</p>
+<p>EAFNOSUPPORT: rule_type is LANDLOCK_RULE_NET_PORT but TCP/IP is not supported by the running kernel;</p>
+<p>EINVAL: flags is not valid;</p>
+<p>EINVAL: The rule accesses are inconsistent (i.e. landlock_path_beneath_attr.allowed_access or landlock_net_port_attr.allowed_access is not a subset of the ruleset handled accesses)</p>
+<p>EINVAL: landlock_net_port_attr.port is greater than 65535;</p>
+<p>EINVAL: LANDLOCK_ADD_RULE_QUIET is passed but the ruleset has no quiet access bits set for the corresponding rule type.</p>
+<p>ENOMSG: Empty accesses (e.g. landlock_path_beneath_attr.allowed_access is 0) and no flags;</p>
+<p>EBADF: ruleset_fd is not a file descriptor for the current thread, or a member of rule_attr is not a file descriptor as expected;</p>
+<p>EBADFD: ruleset_fd is not a ruleset file descriptor, or a member of rule_attr is not the expected file descriptor type;</p>
+<p>EPERM: ruleset_fd has no write access to the underlying ruleset;</p>
+<p>EFAULT: rule_attr was not a valid address.</p>
+<p>Flags</p>
+<p>LANDLOCK_ADD_RULE_QUIET
+Together with the quiet_* fields in struct landlock_ruleset_attr, this flag controls whether Landlock will log audit messages when access to the objects covered by this rule is denied by this layer.</p>
+<p>If logging is enabled, when Landlock denies an access, it will suppress the log if all of the following are true:</p>
+<p>this layer is the innermost layer that denied the access;</p>
+<p>all accesses denied by this layer are part of the quiet_* fields in the related struct landlock_ruleset_attr;</p>
+<p>the object (or one of its parents, for filesystem rules) is marked as “quiet” via LANDLOCK_ADD_RULE_QUIET.</p>
+<p>Because logging is only suppressed by a layer if the layer denies access, a sandboxed program cannot use this flag to “hide” access denials, without denying itself the access in the first place.</p>
+<p>The effect of this flag does not depend on the value of allowed_access in the passed in rule_attr. When this flag is present, the caller is also allowed to pass in an empty allowed_access.</p>
+<p>Return</p>
+<p>0 on success, or -errno on failure. Possible returned errors are:</p>
+</div></details></section></div></main></body></html>

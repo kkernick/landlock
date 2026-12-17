@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Filesystem","Flag","Network","Permission","Scope"],"struct":["Ruleset"]};

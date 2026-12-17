@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"struct":["Capability","Namespace","Net","Path"],"trait":["Rule"]};
