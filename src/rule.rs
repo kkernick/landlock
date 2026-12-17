@@ -2,12 +2,13 @@
 use crate::{
     Error,
     raw::{
-        landlock_net_port_attr, landlock_path_beneath_attr, landlock_rule_type,
-        landlock_ruleset_attr,
+        LANDLOCK_PERMISSION_CAPABILITY_USE, LANDLOCK_PERMISSION_NAMESPACE_USE,
+        landlock_capability_attr, landlock_namespace_attr, landlock_net_port_attr,
+        landlock_path_beneath_attr, landlock_rule_type, landlock_ruleset_attr,
     },
     ruleset::{Filesystem, Network, SUPPORTED_FS, SUPPORTED_NET},
 };
-use nix::libc::O_PATH;
+use nix::libc::{O_CLOEXEC, O_PATH};
 use std::{
     ffi::c_void,
     fs::{self, OpenOptions},
@@ -42,6 +43,9 @@ impl Path {
     /// Create a new rule for the provided path. If the path does not exist,
     /// it is assumed to be a directory and created.
     ///
+    /// Landlock does not apply to files, so passing a file will apply
+    /// the rules to the file's parent directory
+    ///
     /// ## Errors
     ///
     /// If the path could not be opened.
@@ -62,7 +66,7 @@ impl Path {
 
         let fd = OpenOptions::new()
             .read(true)
-            .custom_flags(O_PATH)
+            .custom_flags(O_PATH | O_CLOEXEC)
             .open(dir)?;
         let directory = OwnedFd::from(fd);
         let attr = landlock_path_beneath_attr {
@@ -138,10 +142,10 @@ pub struct Net {
 impl Net {
     /// Create a new rule for the port.
     #[must_use]
-    pub const fn new(port: u64) -> Self {
+    pub const fn new(port: u16) -> Self {
         let attr = landlock_net_port_attr {
             allowed_access: 0,
-            port,
+            port: port as u64,
         };
         Self { attr }
     }
@@ -151,7 +155,7 @@ impl Net {
     /// ## Errors
     ///
     /// If any of the attributes are not supported.
-    pub fn new_with(port: u64, allowed: impl IntoIterator<Item = Network>) -> Result<Self, Error> {
+    pub fn new_with(port: u16, allowed: impl IntoIterator<Item = Network>) -> Result<Self, Error> {
         let mut rule = Self::new(port);
         rule.batch(allowed)?;
         Ok(rule)
@@ -195,5 +199,89 @@ impl Rule for Net {
 
     fn update(&self, attr: &mut landlock_ruleset_attr) {
         attr.handled_access_net |= self.attr.allowed_access;
+    }
+}
+
+/// A rule for namespace types
+pub struct Namespace {
+    /// The internal attribute.
+    pub(crate) attr: landlock_namespace_attr,
+}
+impl Namespace {
+    /// Create a new rule allowing the given namespace types
+    #[must_use]
+    pub const fn new(types: u64) -> Self {
+        let attr = landlock_namespace_attr {
+            permissions: LANDLOCK_PERMISSION_NAMESPACE_USE,
+            allowed_namespace_types: types,
+            quiet_namespace_types: 0,
+        };
+        Self { attr }
+    }
+
+    /// Quietly deny the given namespace types
+    #[must_use]
+    pub const fn new_quiet(types: u64) -> Self {
+        let attr = landlock_namespace_attr {
+            permissions: LANDLOCK_PERMISSION_NAMESPACE_USE,
+            allowed_namespace_types: 0,
+            quiet_namespace_types: types,
+        };
+        Self { attr }
+    }
+}
+impl Rule for Namespace {
+    fn raw(&self) -> *const c_void {
+        ptr::from_ref(&self.attr).cast()
+    }
+
+    fn rule_type(&self) -> landlock_rule_type {
+        landlock_rule_type::LANDLOCK_RULE_NAMESPACE
+    }
+
+    fn update(&self, attr: &mut landlock_ruleset_attr) {
+        attr.handled_permissions |= self.attr.permissions;
+    }
+}
+
+/// A rule for Linux capabilities
+pub struct Capability {
+    /// The internal attribute.
+    pub(crate) attr: landlock_capability_attr,
+}
+impl Capability {
+    /// Create a new rule allowing the given capabilities
+    #[must_use]
+    pub const fn new(caps: u64) -> Self {
+        let attr = landlock_capability_attr {
+            permissions: LANDLOCK_PERMISSION_CAPABILITY_USE,
+            allowed_capabilities: caps,
+            quiet_capabilities: 0,
+        };
+        Self { attr }
+    }
+
+    /// Quietly deny the given capabilities
+    #[must_use]
+    pub const fn new_quiet(caps: u64) -> Self {
+        let attr = landlock_capability_attr {
+            permissions: LANDLOCK_PERMISSION_CAPABILITY_USE,
+            allowed_capabilities: 0,
+            quiet_capabilities: caps,
+        };
+        Self { attr }
+    }
+}
+impl Rule for Capability {
+    fn raw(&self) -> *const c_void {
+        ptr::from_ref(&self.attr).cast()
+    }
+
+    fn rule_type(&self) -> landlock_rule_type {
+        landlock_rule_type::LANDLOCK_RULE_CAPABILITY
+    }
+
+    fn update(&self, attr: &mut landlock_ruleset_attr) {
+        attr.handled_permissions |= self.attr.permissions;
     }
 }

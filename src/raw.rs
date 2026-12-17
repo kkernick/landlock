@@ -32,6 +32,9 @@ pub struct landlock_ruleset_attr {
 
     /// Bitmask of scoped actions which should not be logged.
     pub quiet_scoped: u64,
+
+    /// Bitmask of handled permission categories.
+    pub handled_permissions: u64,
 }
 
 /// Argument of sys_landlock_add_rule()
@@ -42,6 +45,12 @@ pub enum landlock_rule_type {
 
     /// Type of a &struct landlock_net_port_attr
     LANDLOCK_RULE_NET_PORT,
+
+    /// Type of a &struct landlock_namespace_attr
+    LANDLOCK_RULE_NAMESPACE,
+
+    /// Type of a &struct landlock_capability_attr
+    LANDLOCK_RULE_CAPABILITY,
 }
 
 /// Path hierarchy definition
@@ -62,6 +71,32 @@ pub struct landlock_net_port_attr {
 
     /// Network port in host endianness.
     pub port: u64,
+}
+
+/// Namespace type definition
+#[repr(C)]
+pub struct landlock_namespace_attr {
+    /// Permission category
+    pub permissions: u64,
+
+    /// Bitmask of allowed namespace types
+    pub allowed_namespace_types: u64,
+
+    /// Bitmask of quiet namespace types
+    pub quiet_namespace_types: u64,
+}
+
+/// Capability definition
+#[repr(C)]
+pub struct landlock_capability_attr {
+    /// Permission category
+    pub permissions: u64,
+
+    /// Bitmask of allowed capabilities
+    pub allowed_capabilities: u64,
+
+    /// Bitmask of quiet capabilities
+    pub quiet_capabilities: u64,
 }
 
 /// Get the highest supported Landlock ABI version (starting at 1).
@@ -113,6 +148,12 @@ pub static LANDLOCK_RESTRICT_SELF_LOG_SUBDOMAINS_OFF: u32 = 1u32 << 2;
 pub static LANDLOCK_RESTRICT_SELF_TSYNC: u32 = 1u32 << 3;
 
 pub static LANDLOCK_RESTRICT_SELF_NO_NEW_PRIVS: u32 = 1u32 << 4;
+
+/// Restrict the use of namespace type
+pub static LANDLOCK_PERMISSION_NAMESPACE_USE: u64 = 1u64 << 0;
+
+/// Restrict the use of Linux capabilities
+pub static LANDLOCK_PERMISSION_CAPABILITY_USE: u64 = 1u64 << 1;
 
 /// Execute a file.
 pub static LANDLOCK_ACCESS_FS_EXECUTE: u64 = 1u64 << 0;

@@ -39,7 +39,7 @@ pub fn abi() -> Result<i64, Errno> {
         if abi < 0 {
             return Err(Errno::last());
         }
-        ABI.store(abi, Ordering::Relaxed);
+        let _ = ABI.compare_exchange(i64::MAX, abi, Ordering::Relaxed, Ordering::Relaxed);
     }
     Ok(abi)
 }

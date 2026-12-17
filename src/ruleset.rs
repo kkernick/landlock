@@ -7,7 +7,12 @@ use nix::{
     errno::Errno,
     libc::{PR_SET_NO_NEW_PRIVS, prctl},
 };
-use std::{path::PathBuf, ptr, sync::LazyLock};
+use std::{
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    path::PathBuf,
+    ptr,
+    sync::LazyLock,
+};
 
 /// The bitset of supported flags.
 #[allow(
@@ -16,7 +21,7 @@ use std::{path::PathBuf, ptr, sync::LazyLock};
 )]
 pub(crate) static SUPPORTED_FLAGS: LazyLock<u32> = LazyLock::new(|| {
     let mut supported = (1u32 << 5) - 1;
-    let abi = abi().unwrap();
+    let abi = abi().unwrap_or(0);
     if abi < 7 {
         supported &= !(LANDLOCK_RESTRICT_SELF_LOG_SAME_EXEC_OFF
             | LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON
@@ -41,8 +46,8 @@ pub(crate) static SUPPORTED_FLAGS: LazyLock<u32> = LazyLock::new(|| {
 )]
 pub(crate) static SUPPORTED_FS: LazyLock<u64> = LazyLock::new(|| {
     let mut supported = (1u64 << 17) - 1;
-    let abi = abi().unwrap();
-    if abi < 10 {
+    let abi = abi().unwrap_or(0);
+    if abi < 9 {
         supported &= !LANDLOCK_ACCESS_FS_RESOLVE_UNIX;
     }
     if abi < 5 {
@@ -67,12 +72,15 @@ pub(crate) static SUPPORTED_FS: LazyLock<u64> = LazyLock::new(|| {
 )]
 pub(crate) static SUPPORTED_NET: LazyLock<u64> = LazyLock::new(|| {
     let mut supported = (1u64 << 4) - 1;
-    let abi = abi().unwrap();
+    let abi = abi().unwrap_or(0);
     if abi < 10 {
         supported &= !(LANDLOCK_ACCESS_NET_BIND_UDP | LANDLOCK_ACCESS_NET_CONNECT_SEND_UDP);
     }
     if abi < 4 {
         supported &= !(LANDLOCK_ACCESS_NET_BIND_TCP | LANDLOCK_ACCESS_NET_CONNECT_TCP);
+    }
+    if abi == 0 {
+        supported = 0;
     }
     supported
 });
@@ -84,9 +92,23 @@ pub(crate) static SUPPORTED_NET: LazyLock<u64> = LazyLock::new(|| {
 )]
 static SUPPORTED_SCOPE: LazyLock<u64> = LazyLock::new(|| {
     let mut supported = (1u64 << 2) - 1;
-    let abi = abi().unwrap();
+    let abi = abi().unwrap_or(0);
     if abi < 6 {
         supported &= !(LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | LANDLOCK_SCOPE_SIGNAL);
+    }
+    if abi == 0 {
+        supported = 0;
+    }
+    supported
+});
+
+/// The bitset of supported permission categories
+#[allow(clippy::unwrap_used)]
+static SUPPORTED_PERMISSIONS: LazyLock<u64> = LazyLock::new(|| {
+    let mut supported = (1u64 << 2) - 1;
+    let abi = abi().unwrap_or(0);
+    if abi < 12 {
+        supported = 0;
     }
     supported
 });
@@ -194,6 +216,31 @@ impl Scope {
     }
 }
 
+/// Permission Categories
+#[derive(Clone, Copy, Hash, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Permission {
+    /// Restrict use of namespace types
+    NamespaceUse = 1,
+    /// Restrict use of Linux capabilities
+    CapabilityUse = 2,
+}
+impl Permission {
+    /// Get the raw definition
+    pub(crate) fn raw(self) -> u64 {
+        match self {
+            Self::NamespaceUse => LANDLOCK_PERMISSION_NAMESPACE_USE,
+            Self::CapabilityUse => LANDLOCK_PERMISSION_CAPABILITY_USE,
+        }
+    }
+
+    /// Check if a given permission is supported on this kernel
+    #[must_use]
+    pub fn supported(self) -> bool {
+        (*SUPPORTED_PERMISSIONS & self.raw()) != 0
+    }
+}
+
 /// Ruleset Flags
 #[derive(Clone, Copy, Hash, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -209,6 +256,9 @@ pub enum Flag {
 
     /// Enforce thread sync when invoking the policy.
     TSync = 8,
+
+    /// Prevent new privileges after installing the policy
+    NoNewPrivs = 16,
 }
 impl Flag {
     /// Get the raw definition
@@ -218,6 +268,7 @@ impl Flag {
             Self::LogSameExecOn => LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON,
             Self::LogSubdomainsOff => LANDLOCK_RESTRICT_SELF_LOG_SUBDOMAINS_OFF,
             Self::TSync => LANDLOCK_RESTRICT_SELF_TSYNC,
+            Self::NoNewPrivs => LANDLOCK_RESTRICT_SELF_NO_NEW_PRIVS,
         }
     }
 
@@ -262,6 +313,7 @@ impl Ruleset {
                 quiet_access_fs: 0,
                 quiet_access_net: 0,
                 quiet_scoped: 0,
+                handled_permissions: 0,
             };
             Ok(Self {
                 attr,
@@ -421,6 +473,21 @@ impl Ruleset {
         Ok(())
     }
 
+    /// Add a Permission category to handle
+    ///
+    /// ## Errors
+    ///
+    /// If the permission is unsupported.
+    pub fn add_permission(&mut self, attr: Permission) -> Result<(), Error> {
+        let raw = attr.raw();
+        if (*SUPPORTED_PERMISSIONS & raw) == 0 {
+            Err(Error::Unsupported)
+        } else {
+            self.attr.handled_permissions |= raw;
+            Ok(())
+        }
+    }
+
     /// Add a new rule to the policy.
     pub fn add_rule(&mut self, rule: impl Rule + 'static) {
         rule.update(&mut self.attr);
@@ -441,10 +508,11 @@ impl Ruleset {
     pub fn multi_path(
         &mut self,
         paths: impl IntoIterator<Item = impl Into<PathBuf>>,
-        attrs: impl IntoIterator<Item = Filesystem> + Copy,
+        attrs: impl IntoIterator<Item = Filesystem>,
     ) -> Result<(), Error> {
+        let attrs: Vec<Filesystem> = attrs.into_iter().collect();
         for path in paths {
-            self.add_rule(Path::new_with(path, attrs)?);
+            self.add_rule(Path::new_with(path, attrs.iter().copied())?);
         }
         Ok(())
     }
@@ -456,11 +524,12 @@ impl Ruleset {
     /// If any of the paths/attributes are unsupported.
     pub fn multi_port(
         &mut self,
-        ports: impl IntoIterator<Item = u64>,
-        attrs: impl IntoIterator<Item = Network> + Copy,
+        ports: impl IntoIterator<Item = u16>,
+        attrs: impl IntoIterator<Item = Network>,
     ) -> Result<(), Error> {
+        let attrs: Vec<Network> = attrs.into_iter().collect();
         for port in ports {
-            self.add_rule(Net::new_with(port, attrs)?);
+            self.add_rule(Net::new_with(port, attrs.iter().copied())?);
         }
         Ok(())
     }
@@ -499,16 +568,19 @@ impl Ruleset {
     /// If the `restrict_self` call failed.
     #[allow(clippy::cast_possible_truncation)]
     pub fn restrict(self) -> Result<(), Error> {
-        let fd = unsafe {
+        let raw_fd = unsafe {
             sys_landlock_create_ruleset(
                 ptr::from_ref(&self.attr),
                 size_of::<landlock_ruleset_attr>(),
                 0,
             ) as i32
         };
-        if fd < 0 {
+        if raw_fd < 0 {
             return Err(Error::Errno(Errno::last()));
         }
+        // Take ownership so it is closed when this function returns
+        let owned_fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
+        let fd = owned_fd.as_raw_fd();
 
         for (rule, quiet) in self.rules {
             if unsafe {
