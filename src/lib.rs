@@ -97,4 +97,42 @@ mod tests {
 
         assert_eq!(fs::read_to_string(&file).unwrap(), "hello");
     }
+
+    #[test]
+    fn test_bitflags_combination() {
+        // Test bitwise operations with bitflags
+        let combined = Filesystem::Execute | Filesystem::ReadFile | Filesystem::ReadDir;
+        assert_eq!(combined.bits(), 1 | 4 | 8);
+
+        // Test contains
+        assert!(combined.contains(Filesystem::Execute));
+        assert!(combined.contains(Filesystem::ReadFile));
+        assert!(combined.contains(Filesystem::ReadDir));
+        assert!(!combined.contains(Filesystem::WriteFile));
+
+        // Test intersection
+        let other = Filesystem::WriteFile | Filesystem::ReadFile;
+        let intersection = combined & other;
+        assert_eq!(intersection, Filesystem::ReadFile);
+    }
+
+    #[test]
+    fn test_ruleset_with_combined_flags() -> Result<(), Error> {
+        let file = path::Path::new("/tmp").join("test_combined.txt");
+        fs::write(&file, "test").unwrap();
+
+        let mut ruleset = Ruleset::new()?;
+        let mut rule = rule::Path::new("/tmp")?;
+
+        // Use bitwise OR to combine multiple filesystem permissions
+        rule.allow(Filesystem::ReadFile | Filesystem::WriteFile)?;
+
+        ruleset.add_rule(rule);
+        ruleset.restrict()?;
+
+        // Should be able to read
+        assert_eq!(fs::read_to_string(&file).unwrap(), "test");
+
+        Ok(())
+    }
 }

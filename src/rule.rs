@@ -6,7 +6,10 @@ use crate::{
         landlock_capability_attr, landlock_namespace_attr, landlock_net_port_attr,
         landlock_path_beneath_attr, landlock_rule_type, landlock_ruleset_attr,
     },
-    ruleset::{Filesystem, Network, SUPPORTED_FS, SUPPORTED_NET},
+    ruleset::{
+        Capability as CapabilityFlags, Filesystem, NamespaceType, Network, SUPPORTED_FS,
+        SUPPORTED_NET,
+    },
 };
 use nix::libc::{O_CLOEXEC, O_PATH};
 use std::{
@@ -99,11 +102,10 @@ impl Path {
     ///
     /// If the attribute is unsupported.
     pub fn allow(&mut self, attr: Filesystem) -> Result<(), Error> {
-        let raw = attr.raw();
-        if (*SUPPORTED_FS & raw) == 0 {
+        if (*SUPPORTED_FS & attr) == Filesystem::None {
             Err(Error::Unsupported)
         } else {
-            self.attr.allowed_access |= raw;
+            self.attr.allowed_access |= attr.bits();
             Ok(())
         }
     }
@@ -167,11 +169,10 @@ impl Net {
     ///
     /// If the attribute is unsupported.
     pub fn allow(&mut self, attr: Network) -> Result<(), Error> {
-        let raw = attr.raw();
-        if (*SUPPORTED_NET & raw) == 0 {
+        if (*SUPPORTED_NET & attr) == Network::None {
             Err(Error::Unsupported)
         } else {
-            self.attr.allowed_access |= raw;
+            self.attr.allowed_access |= attr.bits();
             Ok(())
         }
     }
@@ -210,10 +211,10 @@ pub struct Namespace {
 impl Namespace {
     /// Create a new rule allowing the given namespace types
     #[must_use]
-    pub const fn new(types: u64) -> Self {
+    pub const fn new(types: NamespaceType) -> Self {
         let attr = landlock_namespace_attr {
             permissions: LANDLOCK_PERMISSION_NAMESPACE_USE,
-            allowed_namespace_types: types,
+            allowed_namespace_types: types.bits(),
             quiet_namespace_types: 0,
         };
         Self { attr }
@@ -221,11 +222,11 @@ impl Namespace {
 
     /// Quietly deny the given namespace types
     #[must_use]
-    pub const fn new_quiet(types: u64) -> Self {
+    pub const fn new_quiet(types: NamespaceType) -> Self {
         let attr = landlock_namespace_attr {
             permissions: LANDLOCK_PERMISSION_NAMESPACE_USE,
             allowed_namespace_types: 0,
-            quiet_namespace_types: types,
+            quiet_namespace_types: types.bits(),
         };
         Self { attr }
     }
@@ -252,10 +253,10 @@ pub struct Capability {
 impl Capability {
     /// Create a new rule allowing the given capabilities
     #[must_use]
-    pub const fn new(caps: u64) -> Self {
+    pub const fn new(caps: CapabilityFlags) -> Self {
         let attr = landlock_capability_attr {
             permissions: LANDLOCK_PERMISSION_CAPABILITY_USE,
-            allowed_capabilities: caps,
+            allowed_capabilities: caps.bits(),
             quiet_capabilities: 0,
         };
         Self { attr }
@@ -263,11 +264,11 @@ impl Capability {
 
     /// Quietly deny the given capabilities
     #[must_use]
-    pub const fn new_quiet(caps: u64) -> Self {
+    pub const fn new_quiet(caps: CapabilityFlags) -> Self {
         let attr = landlock_capability_attr {
             permissions: LANDLOCK_PERMISSION_CAPABILITY_USE,
             allowed_capabilities: 0,
-            quiet_capabilities: caps,
+            quiet_capabilities: caps.bits(),
         };
         Self { attr }
     }

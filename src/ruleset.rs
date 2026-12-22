@@ -7,6 +7,7 @@ use nix::{
     errno::Errno,
     libc::{PR_SET_NO_NEW_PRIVS, prctl},
 };
+use serde::{Deserialize, Serialize};
 use std::{
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::PathBuf,
@@ -15,281 +16,356 @@ use std::{
 };
 
 /// The bitset of supported flags.
-#[allow(
-    clippy::unwrap_used,
-    reason = "We only check ABI after a guarded ABI call to make the object"
-)]
-pub(crate) static SUPPORTED_FLAGS: LazyLock<u32> = LazyLock::new(|| {
-    let mut supported = (1u32 << 5) - 1;
+pub(crate) static SUPPORTED_FLAGS: LazyLock<Flag> = LazyLock::new(|| {
+    let mut supported = Flag::all();
     let abi = abi().unwrap_or(0);
     if abi < 7 {
-        supported &= !(LANDLOCK_RESTRICT_SELF_LOG_SAME_EXEC_OFF
-            | LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON
-            | LANDLOCK_RESTRICT_SELF_LOG_SUBDOMAINS_OFF);
+        supported -= Flag::LogSameExecOff | Flag::LogSameExecOn | Flag::LogSubdomainsOff;
     }
     if abi < 8 {
-        supported &= !LANDLOCK_RESTRICT_SELF_TSYNC;
+        supported -= Flag::TSync;
     }
     if abi < 11 {
-        supported &= !LANDLOCK_RESTRICT_SELF_NO_NEW_PRIVS;
+        supported -= Flag::NoNewPrivs;
     }
     if abi == 0 {
-        supported = 0;
+        supported = Flag::None;
     }
     supported
 });
 
 /// The bitset of supported fs operations.
-#[allow(
-    clippy::unwrap_used,
-    reason = "We only check ABI after a guarded ABI call to make the object"
-)]
-pub(crate) static SUPPORTED_FS: LazyLock<u64> = LazyLock::new(|| {
-    let mut supported = (1u64 << 17) - 1;
+pub(crate) static SUPPORTED_FS: LazyLock<Filesystem> = LazyLock::new(|| {
+    let mut supported = Filesystem::all();
     let abi = abi().unwrap_or(0);
     if abi < 9 {
-        supported &= !LANDLOCK_ACCESS_FS_RESOLVE_UNIX;
+        supported -= Filesystem::Unix;
     }
     if abi < 5 {
-        supported &= !LANDLOCK_ACCESS_FS_IOCTL_DEV;
+        supported -= Filesystem::Ioctl;
     }
     if abi < 3 {
-        supported &= !LANDLOCK_ACCESS_FS_TRUNCATE;
+        supported -= Filesystem::Truncate;
     }
     if abi < 2 {
-        supported &= !LANDLOCK_ACCESS_FS_REFER;
+        supported -= Filesystem::Refer;
     }
     if abi == 0 {
-        supported = 0;
+        supported = Filesystem::None;
     }
     supported
 });
 
 /// The bitset of supported network operations.
-#[allow(
-    clippy::unwrap_used,
-    reason = "We only check ABI after a guarded ABI call to make the object"
-)]
-pub(crate) static SUPPORTED_NET: LazyLock<u64> = LazyLock::new(|| {
-    let mut supported = (1u64 << 4) - 1;
+pub(crate) static SUPPORTED_NET: LazyLock<Network> = LazyLock::new(|| {
+    let mut supported = Network::all();
     let abi = abi().unwrap_or(0);
     if abi < 10 {
-        supported &= !(LANDLOCK_ACCESS_NET_BIND_UDP | LANDLOCK_ACCESS_NET_CONNECT_SEND_UDP);
+        supported -= Network::BindUDP | Network::SendUDP;
     }
     if abi < 4 {
-        supported &= !(LANDLOCK_ACCESS_NET_BIND_TCP | LANDLOCK_ACCESS_NET_CONNECT_TCP);
+        supported -= Network::BindTCP | Network::ConnectTCP;
     }
     if abi == 0 {
-        supported = 0;
+        supported = Network::None;
     }
     supported
 });
 
 /// The bitset of supported scoping operations.
-#[allow(
-    clippy::unwrap_used,
-    reason = "We only check ABI after a guarded ABI call to make the object"
-)]
-static SUPPORTED_SCOPE: LazyLock<u64> = LazyLock::new(|| {
-    let mut supported = (1u64 << 2) - 1;
+static SUPPORTED_SCOPE: LazyLock<Scope> = LazyLock::new(|| {
+    let mut supported = Scope::all();
     let abi = abi().unwrap_or(0);
     if abi < 6 {
-        supported &= !(LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | LANDLOCK_SCOPE_SIGNAL);
+        supported -= Scope::NoSockets | Scope::NoSignals;
     }
     if abi == 0 {
-        supported = 0;
+        supported = Scope::None;
     }
     supported
 });
 
 /// The bitset of supported permission categories
-#[allow(clippy::unwrap_used)]
-static SUPPORTED_PERMISSIONS: LazyLock<u64> = LazyLock::new(|| {
-    let mut supported = (1u64 << 2) - 1;
+static SUPPORTED_PERMISSIONS: LazyLock<Permission> = LazyLock::new(|| {
+    let mut supported = Permission::all();
     let abi = abi().unwrap_or(0);
     if abi < 12 {
-        supported = 0;
+        supported = Permission::None;
     }
     supported
 });
 
-/// Filesystem Operations
-#[derive(Clone, Copy, Hash, PartialEq, Eq, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Filesystem {
-    Execute = 1,
-    WriteFile = 2,
-    ReadFile = 4,
-    ReadDir = 8,
-    RemoveDir = 16,
-    RemoveFile = 32,
-    MakeChar = 64,
-    MakeDir = 128,
-    MakeReg = 256,
-    MakeSock = 512,
-    MakeFifo = 1024,
-    MakeBlock = 2048,
-    MakeSym = 4096,
-    Refer = 8192,
-    Truncate = 16384,
-    Ioctl = 32768,
-    Unix = 65536,
+bitflags::bitflags! {
+    /// Filesystem Operations
+    #[derive(Clone, Copy, Hash, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+    pub struct Filesystem: u64 {
+        const None = 0;
+        /// LANDLOCK_ACCESS_FS_EXECUTE
+        const Execute = 1 << 0;
+        /// LANDLOCK_ACCESS_FS_WRITE_FILE
+        const WriteFile = 1 << 1;
+        /// LANDLOCK_ACCESS_FS_READ_FILE
+        const ReadFile = 1 << 2;
+        /// LANDLOCK_ACCESS_FS_READ_DIR
+        const ReadDir = 1 << 3;
+        /// LANDLOCK_ACCESS_FS_REMOVE_DIR
+        const RemoveDir = 1 << 4;
+        /// LANDLOCK_ACCESS_FS_REMOVE_FILE
+        const RemoveFile = 1 << 5;
+        /// LANDLOCK_ACCESS_FS_MAKE_CHAR
+        const MakeChar = 1 << 6;
+        /// LANDLOCK_ACCESS_FS_MAKE_DIR
+        const MakeDir = 1 << 7;
+        /// LANDLOCK_ACCESS_FS_MAKE_REG
+        const MakeReg = 1 << 8;
+        /// LANDLOCK_ACCESS_FS_MAKE_SOCK
+        const MakeSock = 1 << 9;
+        /// LANDLOCK_ACCESS_FS_MAKE_FIFO
+        const MakeFifo = 1 << 10;
+        /// LANDLOCK_ACCESS_FS_MAKE_BLOCK
+        const MakeBlock = 1 << 11;
+        /// LANDLOCK_ACCESS_FS_MAKE_SYM
+        const MakeSym = 1 << 12;
+        /// LANDLOCK_ACCESS_FS_REFER
+        const Refer = 1 << 13;
+        /// LANDLOCK_ACCESS_FS_TRUNCATE
+        const Truncate = 1 << 14;
+        /// LANDLOCK_ACCESS_FS_IOCTL_DEV
+        const Ioctl = 1 << 15;
+        /// LANDLOCK_ACCESS_FS_RESOLVE_UNIX
+        const Unix = 1 << 16;
+    }
 }
 impl Filesystem {
-    /// Get the raw definition
-    pub(crate) fn raw(self) -> u64 {
-        match self {
-            Self::Execute => LANDLOCK_ACCESS_FS_EXECUTE,
-            Self::WriteFile => LANDLOCK_ACCESS_FS_WRITE_FILE,
-            Self::ReadFile => LANDLOCK_ACCESS_FS_READ_FILE,
-            Self::ReadDir => LANDLOCK_ACCESS_FS_READ_DIR,
-            Self::RemoveDir => LANDLOCK_ACCESS_FS_REMOVE_DIR,
-            Self::RemoveFile => LANDLOCK_ACCESS_FS_REMOVE_FILE,
-            Self::MakeChar => LANDLOCK_ACCESS_FS_MAKE_CHAR,
-            Self::MakeDir => LANDLOCK_ACCESS_FS_MAKE_DIR,
-            Self::MakeReg => LANDLOCK_ACCESS_FS_MAKE_REG,
-            Self::MakeSock => LANDLOCK_ACCESS_FS_MAKE_SOCK,
-            Self::MakeFifo => LANDLOCK_ACCESS_FS_MAKE_FIFO,
-            Self::MakeBlock => LANDLOCK_ACCESS_FS_MAKE_BLOCK,
-            Self::MakeSym => LANDLOCK_ACCESS_FS_MAKE_SYM,
-            Self::Refer => LANDLOCK_ACCESS_FS_REFER,
-            Self::Truncate => LANDLOCK_ACCESS_FS_TRUNCATE,
-            Self::Ioctl => LANDLOCK_ACCESS_FS_IOCTL_DEV,
-            Self::Unix => LANDLOCK_ACCESS_FS_RESOLVE_UNIX,
-        }
-    }
-
     /// Check if a given property is supported on this kernel
     #[must_use]
     pub fn supported(self) -> bool {
-        (*SUPPORTED_FS & self.raw()) != 0
+        (*SUPPORTED_FS & self) != Self::None
     }
 }
 
-/// Network Operations
-#[derive(Clone, Copy, Hash, PartialEq, Eq, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Network {
-    BindTCP = 1,
-    ConnectTCP = 2,
-    BindUDP = 4,
-    SendUDP = 8,
+bitflags::bitflags! {
+    /// Network Operations
+    #[derive(Clone, Copy, Hash, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+    pub struct Network: u64 {
+        const None = 0;
+        /// LANDLOCK_ACCESS_NET_BIND_TCP
+        const BindTCP = 1;
+        /// LANDLOCK_ACCESS_NET_CONNECT_TCP
+        const ConnectTCP = 2;
+        /// LANDLOCK_ACCESS_NET_BIND_UDP
+        const BindUDP = 4;
+        /// LANDLOCK_ACCESS_NET_CONNECT_SEND_UDP
+        const SendUDP = 8;
+    }
 }
 impl Network {
-    /// Get the raw definition
-    pub(crate) fn raw(self) -> u64 {
-        match self {
-            Self::BindTCP => LANDLOCK_ACCESS_NET_BIND_TCP,
-            Self::ConnectTCP => LANDLOCK_ACCESS_NET_CONNECT_TCP,
-            Self::BindUDP => LANDLOCK_ACCESS_NET_BIND_UDP,
-            Self::SendUDP => LANDLOCK_ACCESS_NET_CONNECT_SEND_UDP,
-        }
-    }
-
     /// Check if a given property is supported on this kernel
     #[must_use]
     pub fn supported(self) -> bool {
-        (*SUPPORTED_NET & self.raw()) != 0
+        (*SUPPORTED_NET & self) != Self::None
     }
 }
 
-/// Scoping Operations
-#[derive(Clone, Copy, Hash, PartialEq, Eq, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Scope {
-    NoSockets = 1,
-    NoSignals = 2,
+bitflags::bitflags! {
+    /// Scoping Operations
+    #[derive(Clone, Copy, Hash, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+    pub struct Scope: u64 {
+        const None = 0;
+        /// LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET
+        const NoSockets = 1;
+        /// LANDLOCK_SCOPE_SIGNAL
+        const NoSignals = 2;
+    }
 }
 impl Scope {
-    /// Get the raw definition
-    pub(crate) fn raw(self) -> u64 {
-        match self {
-            Self::NoSockets => LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET,
-            Self::NoSignals => LANDLOCK_SCOPE_SIGNAL,
-        }
-    }
-
     /// Check if a given property is supported on this kernel
     #[must_use]
     pub fn supported(self) -> bool {
-        (*SUPPORTED_SCOPE & self.raw()) != 0
+        (*SUPPORTED_SCOPE & self) != Self::None
     }
 }
 
-/// Permission Categories
-#[derive(Clone, Copy, Hash, PartialEq, Eq, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Permission {
-    /// Restrict use of namespace types
-    NamespaceUse = 1,
-    /// Restrict use of Linux capabilities
-    CapabilityUse = 2,
+bitflags::bitflags! {
+    /// Permission Categories
+    #[derive(Clone, Copy, Hash, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+    pub struct Permission: u64 {
+        const None = 0;
+        /// LANDLOCK_PERMISSION_NAMESPACE_USE
+        const Namespace = 1;
+        /// LANDLOCK_PERMISSION_CAPABILITY_USE
+        const Capability = 2;
+    }
 }
 impl Permission {
-    /// Get the raw definition
-    pub(crate) fn raw(self) -> u64 {
-        match self {
-            Self::NamespaceUse => LANDLOCK_PERMISSION_NAMESPACE_USE,
-            Self::CapabilityUse => LANDLOCK_PERMISSION_CAPABILITY_USE,
-        }
-    }
-
     /// Check if a given permission is supported on this kernel
     #[must_use]
     pub fn supported(self) -> bool {
-        (*SUPPORTED_PERMISSIONS & self.raw()) != 0
+        (*SUPPORTED_PERMISSIONS & self) != Self::None
     }
 }
 
-/// Ruleset Flags
-#[derive(Clone, Copy, Hash, PartialEq, Eq, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Flag {
-    /// Disable logging for the process invoking the policy, and its children.
-    LogSameExecOff = 1,
+bitflags::bitflags! {
+    /// Namespace types that can be restricted via Landlock
+    #[derive(Clone, Copy, Hash, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+    pub struct NamespaceType: u64 {
+        const None = 0;
+        /// CLONE_NEWNS
+        const Mount = 1 << 17;
+        /// CLONE_NEWCGROUP
+        const CGroup = 1 << 25;
+        /// CLONE_NEWUTS
+        const Uts = 1 << 26;
+        /// CLONE_NEWIPC
+        const Ipc = 1 << 27;
+        /// CLONE_NEWUSER
+        const User = 1 << 28;
+        /// CLONE_NEWPID
+        const Pid = 1 << 29;
+        /// CLONE_NEWNET
+        const Net = 1 << 30;
+        /// CLONE_NEWTIME
+        const Time = 1 << 7;
+    }
+}
+impl NamespaceType {
+    /// Check whether namespace restriction is supported on this kernel.
+    #[must_use]
+    pub fn supported(self) -> bool {
+        Permission::Namespace.supported()
+    }
+}
 
-    /// Enable logging for the process invoking the policy, and its children.
-    LogSameExecOn = 2,
+bitflags::bitflags! {
+    /// Linux capabilities that can be restricted via Landlock
+    #[derive(Clone, Copy, Hash, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+    pub struct Capability: u64 {
+        const None = 0;
+        /// CAP_CHOWN
+        const Chown = 1 << 0;
+        /// CAP_DAC_OVERRIDE
+        const DacOverride = 1 << 1;
+        /// CAP_DAC_READ_SEARCH
+        const DacReadSearch = 1 << 2;
+        /// CAP_FOWNER
+        const Fowner = 1 << 3;
+        /// CAP_FSETID
+        const Fsetid = 1 << 4;
+        /// CAP_KILL
+        const Kill = 1 << 5;
+        /// CAP_SETGID
+        const Setgid = 1 << 6;
+        /// CAP_SETUID
+        const Setuid = 1 << 7;
+        /// CAP_SETPCAP
+        const Setpcap = 1 << 8;
+        /// CAP_LINUX_IMMUTABLE
+        const LinuxImmutable = 1 << 9;
+        /// CAP_NET_BIND_SERVICE
+        const NetBindService = 1 << 10;
+        /// CAP_NET_BROADCAST
+        const NetBroadcast = 1 << 11;
+        /// CAP_NET_ADMIN
+        const NetAdmin = 1 << 12;
+        /// CAP_NET_RAW
+        const NetRaw = 1 << 13;
+        /// CAP_IPC_LOCK
+        const IpcLock = 1 << 14;
+        /// CAP_IPC_OWNER
+        const IpcOwner = 1 << 15;
+        /// CAP_SYS_MODULE
+        const SysModule = 1 << 16;
+        /// CAP_SYS_RAWIO
+        const SysRawio = 1 << 17;
+        /// CAP_SYS_CHROOT
+        const SysChroot = 1 << 18;
+        /// CAP_SYS_PTRACE
+        const SysPtrace = 1 << 19;
+        /// CAP_SYS_PACCT
+        const SysPacct = 1 << 20;
+        /// CAP_SYS_ADMIN
+        const SysAdmin = 1 << 21;
+        /// CAP_SYS_BOOT
+        const SysBoot = 1 << 22;
+        /// CAP_SYS_NICE
+        const SysNice = 1 << 23;
+        /// CAP_SYS_RESOURCE
+        const SysResource = 1 << 24;
+        /// CAP_SYS_TIME
+        const SysTime = 1 << 25;
+        /// CAP_SYS_TTY_CONFIG
+        const SysTtyConfig = 1 << 26;
+        /// CAP_MKNOD
+        const Mknod = 1 << 27;
+        /// CAP_LEASE
+        const Lease = 1 << 28;
+        /// CAP_AUDIT_WRITE
+        const AuditWrite = 1 << 29;
+        /// CAP_AUDIT_CONTROL
+        const AuditControl = 1 << 30;
+        /// CAP_SETFCAP
+        const Setfcap = 1 << 31;
+        /// CAP_MAC_OVERRIDE
+        const MacOverride = 1 << 32;
+        /// CAP_MAC_ADMIN
+        const MacAdmin = 1 << 33;
+        /// CAP_SYSLOG
+        const Syslog = 1 << 34;
+        /// CAP_WAKE_ALARM
+        const WakeAlarm = 1 << 35;
+        /// CAP_BLOCK_SUSPEND
+        const BlockSuspend = 1 << 36;
+        /// CAP_AUDIT_READ
+        const AuditRead = 1 << 37;
+        /// CAP_PERFMON
+        const Perfmon = 1 << 38;
+        /// CAP_BPF
+        const Bpf = 1 << 39;
+        /// CAP_CHECKPOINT_RESTORE
+        const CheckpointRestore = 1 << 40;
+    }
+}
+impl Capability {
+    /// Check whether capability restriction is supported on this kernel.
+    #[must_use]
+    pub fn supported(self) -> bool {
+        Permission::Capability.supported()
+    }
+}
 
-    /// Disable logging for nested Landlock policies
-    LogSubdomainsOff = 4,
-
-    /// Enforce thread sync when invoking the policy.
-    TSync = 8,
-
-    /// Prevent new privileges after installing the policy
-    NoNewPrivs = 16,
+bitflags::bitflags! {
+    /// Ruleset Flags
+    #[derive(Clone, Copy, Hash, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+    pub struct Flag: u32 {
+        const None = 0;
+        /// LANDLOCK_RESTRICT_SELF_LOG_SAME_EXEC_OFF
+        const LogSameExecOff = 1 << 0;
+        /// LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON
+        const LogSameExecOn = 1 << 1;
+        /// LANDLOCK_RESTRICT_SELF_LOG_SUBDOMAINS_OFF
+        const LogSubdomainsOff = 1 << 2;
+        /// LANDLOCK_RESTRICT_SELF_TSYNC
+        const TSync = 1 << 3;
+        /// LANDLOCK_RESTRICT_SELF_NO_NEW_PRIVS
+        const NoNewPrivs = 1 << 4;
+    }
 }
 impl Flag {
-    /// Get the raw definition
-    pub(crate) fn raw(self) -> u32 {
-        match self {
-            Self::LogSameExecOff => LANDLOCK_RESTRICT_SELF_LOG_SAME_EXEC_OFF,
-            Self::LogSameExecOn => LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON,
-            Self::LogSubdomainsOff => LANDLOCK_RESTRICT_SELF_LOG_SUBDOMAINS_OFF,
-            Self::TSync => LANDLOCK_RESTRICT_SELF_TSYNC,
-            Self::NoNewPrivs => LANDLOCK_RESTRICT_SELF_NO_NEW_PRIVS,
-        }
-    }
-
     /// Check if a given property is supported on this kernel
     #[must_use]
     pub fn supported(self) -> bool {
-        (*SUPPORTED_FLAGS & self.raw()) != 0
+        (*SUPPORTED_FLAGS & self) != Self::None
     }
 }
 
 /// A Landlock Ruleset.
-#[allow(
-    clippy::non_send_fields_in_send_ty,
-    reason = "rules are wrapped in a Mutex"
-)]
+#[allow(clippy::non_send_fields_in_send_ty)]
 pub struct Ruleset {
     /// The attribute used to build the ruleset.
     attr: landlock_ruleset_attr,
 
     /// Flags to pass to the final restrict call
-    flags: u32,
+    flags: Flag,
 
     /// The rules to apply
     rules: Vec<(Box<dyn Rule>, bool)>,
@@ -317,7 +393,7 @@ impl Ruleset {
             };
             Ok(Self {
                 attr,
-                flags: 0,
+                flags: Flag::None,
                 rules: Vec::new(),
             })
         }
@@ -329,14 +405,13 @@ impl Ruleset {
     ///
     /// If the attribute is unsupported
     fn new_fs(&mut self, attr: Filesystem, quiet: bool) -> Result<(), Error> {
-        let raw = attr.raw();
-        if (*SUPPORTED_FS & raw) == 0 {
+        if (*SUPPORTED_FS & attr) == Filesystem::None {
             Err(Error::Unsupported)
         } else {
             if quiet {
-                self.attr.quiet_access_fs |= raw;
+                self.attr.quiet_access_fs |= attr.bits();
             }
-            self.attr.handled_access_fs |= raw;
+            self.attr.handled_access_fs |= attr.bits();
             Ok(())
         }
     }
@@ -361,32 +436,19 @@ impl Ruleset {
         self.new_fs(attr, true)
     }
 
-    /// Add multiple Filesystem Attributes to handle.
-    ///
-    /// ## Errors
-    ///
-    /// If any attribute is unsupported.
-    pub fn batch_fs(&mut self, attrs: impl IntoIterator<Item = Filesystem>) -> Result<(), Error> {
-        for attr in attrs {
-            self.handled_fs(attr)?;
-        }
-        Ok(())
-    }
-
     /// Add a Network Attribute to handle.
     ///
     /// ## Errors
     ///
     /// If the attribute is unsupported
-    fn net(&mut self, attr: Network, quiet: bool) -> Result<(), Error> {
-        let raw = attr.raw();
-        if (*SUPPORTED_NET & raw) == 0 {
+    fn new_net(&mut self, attr: Network, quiet: bool) -> Result<(), Error> {
+        if (*SUPPORTED_NET & attr) == Network::None {
             Err(Error::Unsupported)
         } else {
             if quiet {
-                self.attr.quiet_access_net |= raw;
+                self.attr.quiet_access_net |= attr.bits();
             }
-            self.attr.handled_access_net |= raw;
+            self.attr.handled_access_net |= attr.bits();
             Ok(())
         }
     }
@@ -397,8 +459,8 @@ impl Ruleset {
     ///
     /// If the attribute is unsupported
     #[inline]
-    pub fn handle_net(&mut self, attr: Network) -> Result<(), Error> {
-        self.net(attr, false)
+    pub fn handled_net(&mut self, attr: Network) -> Result<(), Error> {
+        self.new_net(attr, false)
     }
 
     /// Add a Network Attribute to handle.
@@ -407,20 +469,8 @@ impl Ruleset {
     ///
     /// If the attribute is unsupported
     #[inline]
-    pub fn handle_net_quiet(&mut self, attr: Network) -> Result<(), Error> {
-        self.net(attr, true)
-    }
-
-    /// Add multiple Network Attributes to handle.
-    ///
-    /// ## Errors
-    ///
-    /// If the attribute is unsupported
-    pub fn batch_net(&mut self, attrs: impl IntoIterator<Item = Network>) -> Result<(), Error> {
-        for attr in attrs {
-            self.handle_net(attr)?;
-        }
-        Ok(())
+    pub fn handled_net_quiet(&mut self, attr: Network) -> Result<(), Error> {
+        self.new_net(attr, true)
     }
 
     /// Add a Scoping rule for the Attribute.
@@ -428,15 +478,14 @@ impl Ruleset {
     /// ## Errors
     ///
     /// If the scope is unsupported
-    fn scope(&mut self, scope: Scope, quiet: bool) -> Result<(), Error> {
-        let raw = scope.raw();
-        if (*SUPPORTED_SCOPE & raw) == 0 {
+    fn new_scope(&mut self, scope: Scope, quiet: bool) -> Result<(), Error> {
+        if (*SUPPORTED_SCOPE & scope) == Scope::None {
             Err(Error::Unsupported)
         } else {
             if quiet {
-                self.attr.quiet_scoped |= raw;
+                self.attr.quiet_scoped |= scope.bits();
             }
-            self.attr.scoped |= raw;
+            self.attr.scoped |= scope.bits();
             Ok(())
         }
     }
@@ -448,7 +497,7 @@ impl Ruleset {
     /// If the attribute is unsupported
     #[inline]
     pub fn add_scope(&mut self, attr: Scope) -> Result<(), Error> {
-        self.scope(attr, false)
+        self.new_scope(attr, false)
     }
 
     /// Add a Scope rule for the Attribute.
@@ -458,19 +507,7 @@ impl Ruleset {
     /// If the attribute is unsupported
     #[inline]
     pub fn add_scope_quiet(&mut self, attr: Scope) -> Result<(), Error> {
-        self.scope(attr, true)
-    }
-
-    /// Batch Scope rule for the Attribute.
-    ///
-    /// ## Errors
-    ///
-    /// If the attribute is unsupported
-    pub fn batch_scope(&mut self, attrs: impl IntoIterator<Item = Scope>) -> Result<(), Error> {
-        for attr in attrs {
-            self.add_scope(attr)?;
-        }
-        Ok(())
+        self.new_scope(attr, true)
     }
 
     /// Add a Permission category to handle
@@ -478,12 +515,11 @@ impl Ruleset {
     /// ## Errors
     ///
     /// If the permission is unsupported.
-    pub fn add_permission(&mut self, attr: Permission) -> Result<(), Error> {
-        let raw = attr.raw();
-        if (*SUPPORTED_PERMISSIONS & raw) == 0 {
+    pub fn handled_permissions(&mut self, attr: Permission) -> Result<(), Error> {
+        if (*SUPPORTED_PERMISSIONS & attr) == Permission::None {
             Err(Error::Unsupported)
         } else {
-            self.attr.handled_permissions |= raw;
+            self.attr.handled_permissions |= attr.bits();
             Ok(())
         }
     }
@@ -540,25 +576,12 @@ impl Ruleset {
     ///
     /// If the flag is unsupported
     pub fn add_flag(&mut self, flag: Flag) -> Result<(), Error> {
-        let raw = flag.raw();
-        if (*SUPPORTED_FLAGS & raw) == 0 {
+        if (*SUPPORTED_FLAGS & flag) == Flag::None {
             Err(Error::Unsupported)
         } else {
-            self.flags |= raw;
+            self.flags |= flag;
             Ok(())
         }
-    }
-
-    /// Batch flags to the policy.
-    ///
-    /// ## Errors
-    ///
-    /// If the flag is unsupported
-    pub fn add_flags(&mut self, attrs: impl IntoIterator<Item = Flag>) -> Result<(), Error> {
-        for attr in attrs {
-            self.add_flag(attr)?;
-        }
-        Ok(())
     }
 
     /// Enforce the policy.
@@ -597,12 +620,13 @@ impl Ruleset {
         }
 
         let flags = self.flags;
-        if flags & LANDLOCK_RESTRICT_SELF_NO_NEW_PRIVS != 0 {
-        } else if unsafe { prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+        if !flags.contains(Flag::NoNewPrivs)
+            && unsafe { prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0
+        {
             return Err(Error::Errno(Errno::last()));
         }
 
-        if unsafe { sys_landlock_restrict_self(fd, flags) } != 0 {
+        if unsafe { sys_landlock_restrict_self(fd, flags.bits()) } != 0 {
             Err(Error::Errno(Errno::last()))
         } else {
             Ok(())

@@ -51,17 +51,17 @@ You can still use the handled functions to enforce a particular domain, even if 
 
 Landlock operates around a `ruleset`, which contains four pieces of information:
 1. *Handled* Attributes are attributes that the Landlock policy should govern. If an Attribute is not in this list, all such operations are allowed; for example, if `Execute` is not in the `handled_fs` set, the program confined by the policy can execute programs anywhere in the filesystem. As mentioned above, you do not need to explicitly update these values, as attributes specified in rules are automatically added. You can modify this directly if you want to enforce a restriction without any rule providing an exception; for example, adding `Unix` to the handled set without any rule permitting access would disallow all communication over a Unix Socket. You can manage this set via:
-	* `Ruleset::handled_fs` and `Ruleset::handled_fs_quiet` add a single `Filesystem` attribute.
-	* `Ruleset::handled_net` and `Ruleset::handled_net_quiet` add a single `Network` attribute.
-	* `Ruleset::batch_fs` and `Ruleset::batch_net` accept multiple attributes.
+	* `Ruleset::handled_fs` and `Ruleset::handled_fs_quiet` add a `Filesystem` attribute set.
+	* `Ruleset::handled_net` and `Ruleset::handled_net_quiet` add a `Network` attribute set.
+	* Attribute sets are combined with `|`, e.g. `Ruleset::handled_fs(Filesystem::ReadFile | Filesystem::ReadDir)`.
 
 > [!note]
 > `quiet` specifies that denials should not be logged by the Landlock logging system. Logging constitutes a negligable impact on performance, and can be very useful for tracking down `EACCES` errors.
 
 2. Rules specify specific paths/ports, and the Attributes that should be permitted. `Ruleset` has two ways of adding rules
 	1. `Ruleset::add_rule` and `Ruleset::add_rule_quiet` allow you to directly specify the rule. This takes a struct implementing the `Rule` trait, as the arguments for `Path` and `Net` rules differ.
-	2. `Ruleset::multi_path` and `Ruleset::multi_net` accept a list of paths/ports, and a shared set of Attributes to apply over them. This also absolves the above trait, so it’s a little more concise.
-3. Scopes allow for additional restrictions, particularly the ability to allow communicate to a non-landlocked process. Because this could be used to escape the sandbox, its restricted by default. You can use `add_scope`, `add_scope_quiet` and `batch_scope`.
+	2. `Ruleset::multi_path` and `Ruleset::multi_port` accept a list of paths/ports, and a shared set of Attributes to apply over them. This also absolves the above trait, so it’s a little more concise.
+3. Scopes allow for additional restrictions, particularly the ability to allow communicate to a non-landlocked process. Because this could be used to escape the sandbox, its restricted by default. You can use `add_scope` and `add_scope_quiet`.
 4. Flags allow misc configuration of the policy, particularly the ability to configure logging sub-policies.
 
 >[!note]

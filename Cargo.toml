@@ -4,8 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+bitflags = { version = "2.13", features = ["serde"] }
 nix = { version = "0.32.0", default-features = false }
-serde = { version = "1.0.229", default-features = false, features = ["derive"], optional = true }
+serde = { version = "1.0.229", default-features = false, features = ["derive"] }
 thiserror = { version = "2.0.20", default-features = false }
 
 [workspace.lints.rust]
@@ -38,6 +39,3 @@ needless_continue = {level = "allow", priority = 1}
 
 [lints]
 workspace = true
-
-[features]
-serde = ["dep:serde"]
