@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Filesystem","Flag","Network","Permission","Scope"],"struct":["Ruleset"]};
+window.SIDEBAR_ITEMS = {"struct":["Capability","Filesystem","Flag","NamespaceType","Network","Permission","Ruleset","Scope"]};
