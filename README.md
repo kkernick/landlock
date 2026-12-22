@@ -11,7 +11,7 @@ let file = path::Path::new("/tmp").join("test.txt");
 fs::write(&file, "hello").unwrap();
 
 let mut ruleset = Ruleset::new().unwrap();
-ruleset.add_fs(Filesystem::ReadFile).unwrap();
+ruleset.handled_fs(Filesystem::ReadFile).unwrap();
 
 // No rule grants READ_FILE.
 ruleset.restrict().unwrap();
@@ -49,7 +49,7 @@ You can still use the handled functions to enforce a particular domain, even if 
 
 ## Rulesets
 
-Landlock operates around a `ruleset`, which contains four pieces of information:
+Landlock operates around a `ruleset`, which contains five pieces of information:
 1. *Handled* Attributes are attributes that the Landlock policy should govern. If an Attribute is not in this list, all such operations are allowed; for example, if `Execute` is not in the `handled_fs` set, the program confined by the policy can execute programs anywhere in the filesystem. As mentioned above, you do not need to explicitly update these values, as attributes specified in rules are automatically added. You can modify this directly if you want to enforce a restriction without any rule providing an exception; for example, adding `Unix` to the handled set without any rule permitting access would disallow all communication over a Unix Socket. You can manage this set via:
 	* `Ruleset::handled_fs` and `Ruleset::handled_fs_quiet` add a `Filesystem` attribute set.
 	* `Ruleset::handled_net` and `Ruleset::handled_net_quiet` add a `Network` attribute set.
@@ -63,13 +63,14 @@ Landlock operates around a `ruleset`, which contains four pieces of information:
 	2. `Ruleset::multi_path` and `Ruleset::multi_port` accept a list of paths/ports, and a shared set of Attributes to apply over them. This also absolves the above trait, so it’s a little more concise.
 3. Scopes allow for additional restrictions, particularly the ability to allow communicate to a non-landlocked process. Because this could be used to escape the sandbox, its restricted by default. You can use `add_scope` and `add_scope_quiet`.
 4. Flags allow misc configuration of the policy, particularly the ability to configure logging sub-policies.
+5. Permissions allow for restricting capabilities and namespaces.
 
 >[!note]
 > For ABI’s lower than 10, the `NoNewPrivileges` flag will not be present. However, Landlock mandates that the `prctl` is enforced. `restrict` automatically enables this feature regardless of ABI, so it is not necessary to use `prctl` or this flag while using this crate.
 
 ## Rules
 
-There are two forms of Landlock rules:
+There are four forms of Landlock rules:
 
 ### Path
 
@@ -89,9 +90,9 @@ A `PATH_BENEATH` rule defines the attributes allowed on a path, and all children
 
 A `NET` rule defines UDP/TCP networking, particularly how a specfic port should be permitted. The interface is identical to Path, but with Path-like objects replaced with `u64` ports.
 
->[!note]
->This crate adheres to the sizes used by landlock, despite ports only being `u16`. How Landlock would treat a port larger is not clear, so maybe don’t :)
+### Namespace/Capabilities
 
+A `Namespace` rule defines what namespaces the restricted program can create using `CLONE_*`. A `Capability` rule defines what capabilities the restricted program is allowed to use. Both require an ABI of 12 (Kernel 7.4)
 
 
 
