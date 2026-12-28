@@ -11,20 +11,23 @@ use crate::{
         SUPPORTED_NET,
     },
 };
-use nix::libc::{O_CLOEXEC, O_PATH};
+use nix::{
+    libc::{O_CLOEXEC, O_PATH},
+    sys::stat::{SFlag, fstat},
+};
 use std::{
     ffi::c_void,
     fs::{self, OpenOptions},
     io,
     os::{
-        fd::{AsRawFd, OwnedFd},
+        fd::{AsFd, AsRawFd, OwnedFd},
         unix::fs::OpenOptionsExt,
     },
     path, ptr,
 };
 
-/// A trait for implementing Path and Networking rules.
-pub trait Rule {
+/// A trait for implementing Landlock rules.
+pub trait Rule: Send + Sync {
     /// Get the raw pointer to the attribute
     fn raw(&self) -> *const c_void;
 
@@ -54,32 +57,49 @@ impl Path {
     /// If the path could not be opened.
     pub fn new(path: impl Into<path::PathBuf>) -> Result<Self, Error> {
         let path = path.into();
-        let dir = if !path.exists() {
-            fs::create_dir_all(&path)?;
-            &path
-        } else if path.is_file() {
-            if let Some(parent) = path.parent() {
-                parent
-            } else {
-                return Err(Error::Io(io::ErrorKind::InvalidInput.into()));
-            }
-        } else {
-            &path
-        };
 
-        let fd = OpenOptions::new()
-            .read(true)
-            .custom_flags(O_PATH | O_CLOEXEC)
-            .open(dir)?;
-        let directory = OwnedFd::from(fd);
-        let attr = landlock_path_beneath_attr {
-            allowed_access: 0,
-            parent_fd: directory.as_raw_fd(),
-        };
+        let directory = Self::open_o_path(&path)?;
+        let stat = fstat(directory.as_fd())?;
+        if SFlag::from_bits_truncate(stat.st_mode).contains(SFlag::S_IFDIR) {
+            return Ok(Self {
+                attr: landlock_path_beneath_attr {
+                    allowed_access: 0,
+                    parent_fd: directory.as_raw_fd(),
+                },
+                _parent: directory,
+            });
+        }
+        // Landlock does not apply to files, so use the parent directory.
+        let parent = path
+            .parent()
+            .ok_or_else(|| Error::Io(io::ErrorKind::InvalidInput.into()))?;
+        let directory = Self::open_o_path(parent)?;
         Ok(Self {
-            attr,
+            attr: landlock_path_beneath_attr {
+                allowed_access: 0,
+                parent_fd: directory.as_raw_fd(),
+            },
             _parent: directory,
         })
+    }
+
+    /// Open `path` with `O_PATH`, creating it as a directory if it does not
+    /// exist.
+    fn open_o_path(path: &path::Path) -> Result<OwnedFd, Error> {
+        let open = || {
+            OpenOptions::new()
+                .read(true)
+                .custom_flags(O_PATH | O_CLOEXEC)
+                .open(path)
+        };
+        match open() {
+            Ok(fd) => Ok(OwnedFd::from(fd)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let _ = fs::create_dir_all(path);
+                Ok(OwnedFd::from(open()?))
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Create a new Path Rule with an existing set of attributes.
@@ -102,11 +122,11 @@ impl Path {
     ///
     /// If the attribute is unsupported.
     pub fn allow(&mut self, attr: Filesystem) -> Result<(), Error> {
-        if (*SUPPORTED_FS & attr) == Filesystem::None {
-            Err(Error::Unsupported)
-        } else {
+        if (attr & !*SUPPORTED_FS) == Filesystem::None {
             self.attr.allowed_access |= attr.bits();
             Ok(())
+        } else {
+            Err(Error::Unsupported)
         }
     }
 
@@ -169,11 +189,11 @@ impl Net {
     ///
     /// If the attribute is unsupported.
     pub fn allow(&mut self, attr: Network) -> Result<(), Error> {
-        if (*SUPPORTED_NET & attr) == Network::None {
-            Err(Error::Unsupported)
-        } else {
+        if (attr & !*SUPPORTED_NET) == Network::None {
             self.attr.allowed_access |= attr.bits();
             Ok(())
+        } else {
+            Err(Error::Unsupported)
         }
     }
 
@@ -219,17 +239,6 @@ impl Namespace {
         };
         Self { attr }
     }
-
-    /// Quietly deny the given namespace types
-    #[must_use]
-    pub const fn new_quiet(types: NamespaceType) -> Self {
-        let attr = landlock_namespace_attr {
-            permissions: LANDLOCK_PERMISSION_NAMESPACE_USE,
-            allowed_namespace_types: 0,
-            quiet_namespace_types: types.bits(),
-        };
-        Self { attr }
-    }
 }
 impl Rule for Namespace {
     fn raw(&self) -> *const c_void {
@@ -258,17 +267,6 @@ impl Capability {
             permissions: LANDLOCK_PERMISSION_CAPABILITY_USE,
             allowed_capabilities: caps.bits(),
             quiet_capabilities: 0,
-        };
-        Self { attr }
-    }
-
-    /// Quietly deny the given capabilities
-    #[must_use]
-    pub const fn new_quiet(caps: CapabilityFlags) -> Self {
-        let attr = landlock_capability_attr {
-            permissions: LANDLOCK_PERMISSION_CAPABILITY_USE,
-            allowed_capabilities: 0,
-            quiet_capabilities: caps.bits(),
         };
         Self { attr }
     }

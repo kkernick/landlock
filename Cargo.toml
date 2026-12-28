@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 bitflags = { version = "2.13", features = ["serde"] }
-nix = { version = "0.32.0", default-features = false }
+nix = { version = "0.32.0", default-features = false, features = ["fs"] }
 serde = { version = "1.0.229", default-features = false, features = ["derive"] }
 thiserror = { version = "2.0.20", default-features = false }
 

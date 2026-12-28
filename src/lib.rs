@@ -2,10 +2,7 @@
 
 use crate::raw::{LANDLOCK_CREATE_RULESET_VERSION, sys_landlock_create_ruleset};
 use nix::errno::{self, Errno};
-use std::{
-    io, ptr,
-    sync::atomic::{AtomicI64, Ordering},
-};
+use std::{io, ptr, sync::OnceLock};
 use thiserror::Error;
 
 pub mod raw;
@@ -24,24 +21,24 @@ pub enum Error {
     Io(#[from] io::Error),
 }
 
-/// The system's ABI
-static ABI: AtomicI64 = AtomicI64::new(i64::MAX);
+/// The system's ABI, cached on first use.
+static ABI: OnceLock<Result<i64, Errno>> = OnceLock::new();
 
 /// Get the ABI of the running kernel
 ///
 /// ## Errors
 /// If Landlock is not running.
 pub fn abi() -> Result<i64, Errno> {
-    let mut abi = ABI.load(Ordering::Relaxed);
-    if abi == i64::MAX {
-        abi =
-            unsafe { sys_landlock_create_ruleset(ptr::null(), 0, LANDLOCK_CREATE_RULESET_VERSION) };
-        if abi < 0 {
-            return Err(Errno::last());
-        }
-        let _ = ABI.compare_exchange(i64::MAX, abi, Ordering::Relaxed, Ordering::Relaxed);
+    if let Some(result) = ABI.get().copied() {
+        return result;
     }
-    Ok(abi)
+    let result = unsafe {
+        let abi = sys_landlock_create_ruleset(ptr::null(), 0, LANDLOCK_CREATE_RULESET_VERSION);
+        if abi < 0 { Err(Errno::last()) } else { Ok(abi) }
+    };
+    // Cache the outcome, successful or not, so repeated calls are cheap.
+    let _ = ABI.set(result);
+    result
 }
 
 #[cfg(test)]
@@ -52,7 +49,11 @@ mod tests {
         ruleset::{Filesystem, Ruleset},
     };
     use nix::errno::Errno;
-    use std::{fs, io, path};
+    use std::{env, fs, io, path, process};
+
+    fn test_file(name: &str) -> path::PathBuf {
+        env::temp_dir().join(format!("landlock-test-{}-{name}", process::id()))
+    }
 
     #[test]
     pub fn get_abi() -> Result<(), Errno> {
@@ -70,7 +71,7 @@ mod tests {
 
     #[test]
     fn restrict_denies_read() {
-        let file = path::Path::new("/tmp").join("test.txt");
+        let file = test_file("denies.txt");
 
         fs::write(&file, "hello").unwrap();
 
@@ -86,7 +87,7 @@ mod tests {
 
     #[test]
     fn restrict_allows_read() {
-        let file = path::Path::new("/tmp").join("test.txt");
+        let file = test_file("allows.txt");
         fs::write(&file, "hello").unwrap();
 
         let mut ruleset = Ruleset::new().unwrap();
@@ -118,7 +119,7 @@ mod tests {
 
     #[test]
     fn test_ruleset_with_combined_flags() -> Result<(), Error> {
-        let file = path::Path::new("/tmp").join("test_combined.txt");
+        let file = test_file("test_combined.txt");
         fs::write(&file, "test").unwrap();
 
         let mut ruleset = Ruleset::new()?;

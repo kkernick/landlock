@@ -140,7 +140,7 @@ impl Filesystem {
     /// Check if a given property is supported on this kernel
     #[must_use]
     pub fn supported(self) -> bool {
-        (*SUPPORTED_FS & self) != Self::None
+        (self & !*SUPPORTED_FS) == Self::None
     }
 }
 
@@ -163,7 +163,7 @@ impl Network {
     /// Check if a given property is supported on this kernel
     #[must_use]
     pub fn supported(self) -> bool {
-        (*SUPPORTED_NET & self) != Self::None
+        (self & !*SUPPORTED_NET) == Self::None
     }
 }
 
@@ -182,7 +182,7 @@ impl Scope {
     /// Check if a given property is supported on this kernel
     #[must_use]
     pub fn supported(self) -> bool {
-        (*SUPPORTED_SCOPE & self) != Self::None
+        (self & !*SUPPORTED_SCOPE) == Self::None
     }
 }
 
@@ -198,10 +198,10 @@ bitflags::bitflags! {
     }
 }
 impl Permission {
-    /// Check if a given permission is supported on this kernel
+    /// Check if a given property is supported on this kernel
     #[must_use]
     pub fn supported(self) -> bool {
-        (*SUPPORTED_PERMISSIONS & self) != Self::None
+        (self & !*SUPPORTED_PERMISSIONS) == Self::None
     }
 }
 
@@ -354,12 +354,11 @@ impl Flag {
     /// Check if a given property is supported on this kernel
     #[must_use]
     pub fn supported(self) -> bool {
-        (*SUPPORTED_FLAGS & self) != Self::None
+        (self & !*SUPPORTED_FLAGS) == Self::None
     }
 }
 
 /// A Landlock Ruleset.
-#[allow(clippy::non_send_fields_in_send_ty)]
 pub struct Ruleset {
     /// The attribute used to build the ruleset.
     attr: landlock_ruleset_attr,
@@ -368,8 +367,18 @@ pub struct Ruleset {
     flags: Flag,
 
     /// The rules to apply
-    rules: Vec<(Box<dyn Rule>, bool)>,
+    rules: Vec<Box<dyn Rule>>,
 }
+
+/// Map kernel errno
+fn map_errno(errno: Errno) -> Error {
+    if errno == Errno::EOPNOTSUPP {
+        Error::Unsupported
+    } else {
+        Error::Errno(errno)
+    }
+}
+
 impl Ruleset {
     /// Construct a new attribute for a ruleset.
     ///
@@ -380,7 +389,7 @@ impl Ruleset {
     /// If Landlock in not supported, or disabled.
     pub fn new() -> Result<Self, Error> {
         if let Err(e) = abi() {
-            Err(Error::Errno(e))
+            Err(map_errno(e))
         } else {
             let attr = landlock_ruleset_attr {
                 handled_access_fs: 0,
@@ -404,15 +413,12 @@ impl Ruleset {
     /// ## Errors
     ///
     /// If the attribute is unsupported
-    fn new_fs(&mut self, attr: Filesystem, quiet: bool) -> Result<(), Error> {
-        if (*SUPPORTED_FS & attr) == Filesystem::None {
-            Err(Error::Unsupported)
-        } else {
-            if quiet {
-                self.attr.quiet_access_fs |= attr.bits();
-            }
+    fn new_fs(&mut self, attr: Filesystem) -> Result<(), Error> {
+        if (attr & !*SUPPORTED_FS) == Filesystem::None {
             self.attr.handled_access_fs |= attr.bits();
             Ok(())
+        } else {
+            Err(Error::Unsupported)
         }
     }
 
@@ -423,17 +429,7 @@ impl Ruleset {
     /// If the attribute is unsupported
     #[inline]
     pub fn handled_fs(&mut self, attr: Filesystem) -> Result<(), Error> {
-        self.new_fs(attr, false)
-    }
-
-    /// Add a Filesystem Attribute to handle.
-    ///
-    /// ## Errors
-    ///
-    /// If the attribute is unsupported
-    #[inline]
-    pub fn handled_fs_quiet(&mut self, attr: Filesystem) -> Result<(), Error> {
-        self.new_fs(attr, true)
+        self.new_fs(attr)
     }
 
     /// Add a Network Attribute to handle.
@@ -441,15 +437,12 @@ impl Ruleset {
     /// ## Errors
     ///
     /// If the attribute is unsupported
-    fn new_net(&mut self, attr: Network, quiet: bool) -> Result<(), Error> {
-        if (*SUPPORTED_NET & attr) == Network::None {
-            Err(Error::Unsupported)
-        } else {
-            if quiet {
-                self.attr.quiet_access_net |= attr.bits();
-            }
+    fn new_net(&mut self, attr: Network) -> Result<(), Error> {
+        if (attr & !*SUPPORTED_NET) == Network::None {
             self.attr.handled_access_net |= attr.bits();
             Ok(())
+        } else {
+            Err(Error::Unsupported)
         }
     }
 
@@ -460,17 +453,7 @@ impl Ruleset {
     /// If the attribute is unsupported
     #[inline]
     pub fn handled_net(&mut self, attr: Network) -> Result<(), Error> {
-        self.new_net(attr, false)
-    }
-
-    /// Add a Network Attribute to handle.
-    ///
-    /// ## Errors
-    ///
-    /// If the attribute is unsupported
-    #[inline]
-    pub fn handled_net_quiet(&mut self, attr: Network) -> Result<(), Error> {
-        self.new_net(attr, true)
+        self.new_net(attr)
     }
 
     /// Add a Scoping rule for the Attribute.
@@ -478,15 +461,12 @@ impl Ruleset {
     /// ## Errors
     ///
     /// If the scope is unsupported
-    fn new_scope(&mut self, scope: Scope, quiet: bool) -> Result<(), Error> {
-        if (*SUPPORTED_SCOPE & scope) == Scope::None {
-            Err(Error::Unsupported)
-        } else {
-            if quiet {
-                self.attr.quiet_scoped |= scope.bits();
-            }
+    fn new_scope(&mut self, scope: Scope) -> Result<(), Error> {
+        if (scope & !*SUPPORTED_SCOPE) == Scope::None {
             self.attr.scoped |= scope.bits();
             Ok(())
+        } else {
+            Err(Error::Unsupported)
         }
     }
 
@@ -497,17 +477,7 @@ impl Ruleset {
     /// If the attribute is unsupported
     #[inline]
     pub fn add_scope(&mut self, attr: Scope) -> Result<(), Error> {
-        self.new_scope(attr, false)
-    }
-
-    /// Add a Scope rule for the Attribute.
-    ///
-    /// ## Errors
-    ///
-    /// If the attribute is unsupported
-    #[inline]
-    pub fn add_scope_quiet(&mut self, attr: Scope) -> Result<(), Error> {
-        self.new_scope(attr, true)
+        self.new_scope(attr)
     }
 
     /// Add a Permission category to handle
@@ -516,24 +486,18 @@ impl Ruleset {
     ///
     /// If the permission is unsupported.
     pub fn handled_permissions(&mut self, attr: Permission) -> Result<(), Error> {
-        if (*SUPPORTED_PERMISSIONS & attr) == Permission::None {
-            Err(Error::Unsupported)
-        } else {
+        if (attr & !*SUPPORTED_PERMISSIONS) == Permission::None {
             self.attr.handled_permissions |= attr.bits();
             Ok(())
+        } else {
+            Err(Error::Unsupported)
         }
     }
 
     /// Add a new rule to the policy.
     pub fn add_rule(&mut self, rule: impl Rule + 'static) {
         rule.update(&mut self.attr);
-        self.rules.push((Box::new(rule), false));
-    }
-
-    /// Add a new rule to the policy.
-    pub fn add_rule_quiet(&mut self, rule: impl Rule + 'static) {
-        rule.update(&mut self.attr);
-        self.rules.push((Box::new(rule), true));
+        self.rules.push(Box::new(rule));
     }
 
     /// Add the same set of attribute to multiple paths
@@ -576,11 +540,11 @@ impl Ruleset {
     ///
     /// If the flag is unsupported
     pub fn add_flag(&mut self, flag: Flag) -> Result<(), Error> {
-        if (*SUPPORTED_FLAGS & flag) == Flag::None {
-            Err(Error::Unsupported)
-        } else {
+        if (flag & !*SUPPORTED_FLAGS) == Flag::None {
             self.flags |= flag;
             Ok(())
+        } else {
+            Err(Error::Unsupported)
         }
     }
 
@@ -599,23 +563,15 @@ impl Ruleset {
             ) as i32
         };
         if raw_fd < 0 {
-            return Err(Error::Errno(Errno::last()));
+            return Err(map_errno(Errno::last()));
         }
         // Take ownership so it is closed when this function returns
         let owned_fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
         let fd = owned_fd.as_raw_fd();
 
-        for (rule, quiet) in self.rules {
-            if unsafe {
-                sys_landlock_add_rule(
-                    fd,
-                    rule.rule_type(),
-                    rule.raw(),
-                    if quiet { LANDLOCK_ADD_RULE_QUIET } else { 0 },
-                )
-            } != 0
-            {
-                return Err(Error::Errno(Errno::last()));
+        for rule in self.rules {
+            if unsafe { sys_landlock_add_rule(fd, rule.rule_type(), rule.raw(), 0) } != 0 {
+                return Err(map_errno(Errno::last()));
             }
         }
 
@@ -623,15 +579,13 @@ impl Ruleset {
         if !flags.contains(Flag::NoNewPrivs)
             && unsafe { prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0
         {
-            return Err(Error::Errno(Errno::last()));
+            return Err(map_errno(Errno::last()));
         }
 
         if unsafe { sys_landlock_restrict_self(fd, flags.bits()) } != 0 {
-            Err(Error::Errno(Errno::last()))
+            Err(map_errno(Errno::last()))
         } else {
             Ok(())
         }
     }
 }
-unsafe impl Send for Ruleset {}
-unsafe impl Sync for Ruleset {}
