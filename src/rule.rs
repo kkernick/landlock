@@ -112,15 +112,33 @@ impl Path {
         allowed: impl IntoIterator<Item = Filesystem>,
     ) -> Result<Self, Error> {
         let mut rule = Self::new(path)?;
-        rule.batch(allowed)?;
+        for attr in allowed {
+            rule.allow(attr)?;
+        }
         Ok(rule)
+    }
+
+    /// Allow a filesystem rule for the path.
+    ///
+    /// Unsupported bits are stripped
+    ///
+    /// ## Errors
+    ///
+    /// If all rules in the attr are unsupported
+    pub fn allow_mask(&mut self, attr: Filesystem) -> Result<(), Error> {
+        let masked = attr & *SUPPORTED_FS;
+        if masked.is_empty() {
+            return Err(Error::Unsupported);
+        }
+        self.attr.allowed_access |= masked.bits();
+        Ok(())
     }
 
     /// Allow a filesystem rule for the path.
     ///
     /// ## Errors
     ///
-    /// If the attribute is unsupported.
+    /// If any bit of is unsupported.
     pub fn allow(&mut self, attr: Filesystem) -> Result<(), Error> {
         if (attr & !*SUPPORTED_FS) == Filesystem::None {
             self.attr.allowed_access |= attr.bits();
@@ -128,18 +146,6 @@ impl Path {
         } else {
             Err(Error::Unsupported)
         }
-    }
-
-    /// Batch rules for the path.
-    ///
-    /// ## Errors
-    ///
-    /// If the attribute is unsupported.
-    pub fn batch(&mut self, attrs: impl IntoIterator<Item = Filesystem>) -> Result<(), Error> {
-        for attr in attrs {
-            self.allow(attr)?;
-        }
-        Ok(())
     }
 }
 impl Rule for Path {
@@ -179,15 +185,35 @@ impl Net {
     /// If any of the attributes are not supported.
     pub fn new_with(port: u16, allowed: impl IntoIterator<Item = Network>) -> Result<Self, Error> {
         let mut rule = Self::new(port);
-        rule.batch(allowed)?;
+        for attr in allowed {
+            rule.allow(attr)?;
+        }
         Ok(rule)
     }
 
-    /// Allow a networking attribute for the port
+    /// Allow a networking attribute for the port.
+    ///
+    /// Unsupported bits are stripped
     ///
     /// ## Errors
     ///
-    /// If the attribute is unsupported.
+    /// If all bits are unsupported.
+    pub fn allow_mask(&mut self, attr: Network) -> Result<(), Error> {
+        let masked = attr & *SUPPORTED_NET;
+        if masked.is_empty() {
+            return Err(Error::Unsupported);
+        }
+        self.attr.allowed_access |= masked.bits();
+        Ok(())
+    }
+
+    /// Allow a networking attribute for the port.
+    ///
+    /// ## Errors
+    ///
+    /// If any bit of `attr` is unsupported by the running kernel's Landlock
+    /// ABI. In that case nothing is added. Use [`Net::allow_mask`] to strip
+    /// unsupported bits instead of rejecting the whole set.
     pub fn allow(&mut self, attr: Network) -> Result<(), Error> {
         if (attr & !*SUPPORTED_NET) == Network::None {
             self.attr.allowed_access |= attr.bits();
@@ -195,18 +221,6 @@ impl Net {
         } else {
             Err(Error::Unsupported)
         }
-    }
-
-    /// Batch rules for the port.
-    ///
-    /// ## Errors
-    ///
-    /// If the attribute is unsupported.
-    pub fn batch(&mut self, attrs: impl IntoIterator<Item = Network>) -> Result<(), Error> {
-        for attr in attrs {
-            self.allow(attr)?;
-        }
-        Ok(())
     }
 }
 impl Rule for Net {
